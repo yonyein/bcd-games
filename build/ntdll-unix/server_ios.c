@@ -1290,6 +1290,41 @@ static void ios_guest_rip_profile( int gen )
         }
         usleep( 5000 );                       /* 200 x 5ms = ~1s of profiling */
     }
+    /* saoif-fork: [guest-stack] -- for each guest thread, its RIP and RSP from
+     * the FEX frame (x28: rip +0x18, rsp +0x40) and the stack words that look
+     * like code addresses, so a thread parked in a wait can be named offline
+     * against the [Load module] bases (GameAssembly via Il2CppDumper's map).
+     * Read-only diagnostics; off with MADEIRA_GUEST_STACK=0. */
+    {
+        const char *gs = getenv( "MADEIRA_GUEST_STACK" );
+        if (!(gs && gs[0] == '0') && gen <= 4) {
+            int t;
+            for (t = 0; t < ntg; t++) {
+                arm_thread_state64_t st; mach_msg_type_number_t cnt = ARM_THREAD_STATE64_COUNT;
+                uint64_t rip = 0, rsp = 0, tid = 0, w;
+                char line[1400]; int n, k, found = 0;
+                if (thread_suspend( tg[t] ) != KERN_SUCCESS) continue;
+                if (thread_get_state( tg[t], ARM_THREAD_STATE64, (thread_state_t)&st, &cnt ) == KERN_SUCCESS) {
+                    ios_ts_read( st.__x[28] + 0x18, &rip, 8 );
+                    ios_ts_read( st.__x[28] + 0x40, &rsp, 8 );
+                }
+                if (tg_teb[t]) ios_ts_read( tg_teb[t] + 0x48, &tid, 8 );
+                n = snprintf( line, sizeof(line), "[guest-stack] saoif gen=%d tid=%04llx rip=%#llx rsp=%#llx ret:",
+                              gen, (unsigned long long)tid, (unsigned long long)rip, (unsigned long long)rsp );
+                if (rsp > 0x10000 && rsp < 0x8000000000ull && !(rsp & 7)) {
+                    for (k = 0; k < 2048 && found < 40 && n < (int)sizeof(line) - 24; k++) {
+                        if (!ios_ts_read( rsp + (uint64_t)k * 8, &w, 8 )) break;
+                        if (w < 0x140000000ull || w >= 0x8000000000ull) continue;
+                        if (w > rsp - 0x100000 && w < rsp + 0x1000000) continue;   /* a stack address, not code */
+                        n += snprintf( line + n, sizeof(line) - n, " +%x=%#llx", k * 8, (unsigned long long)w );
+                        found++;
+                    }
+                }
+                thread_resume( tg[t] );
+                wine_log_write( "%s", line );
+            }
+        }
+    }
     for (i = 0; i < ntg; i++) mach_port_deallocate( mach_task_self(), tg[i] );
     if (!total) {
         wine_log_write( "[rip-profile] ml981 gen=%d: %d guest thread(s) but no RIP resolved", gen, ntg );

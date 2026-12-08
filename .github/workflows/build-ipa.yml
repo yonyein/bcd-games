@@ -7015,10 +7015,18 @@ jobs:
 
       # saoif-fork: no owner signing/OTA. Keep the unsigned IPA as a short-lived
       # artifact so it can be signed and installed with SideStore.
+      # saoif-fork: upload the IPA's own contents (Payload/...), so the zip
+      # GitHub hands out IS the IPA: rename .zip to .ipa and install it.
+      - name: Unpack the IPA for upload (saoif-fork)
+        run: |
+          rm -rf build-out/ipa-root && mkdir -p build-out/ipa-root
+          (cd build-out/ipa-root && unzip -q ../Madeira-0.1.${{ steps.bn.outputs.n }}-unsigned.ipa)
+          ls build-out/ipa-root
+
       - uses: actions/upload-artifact@v4
         with:
-          name: bcd-saoif-unsigned-ipa
-          path: build-out/Madeira-0.1.${{ steps.bn.outputs.n }}-unsigned.ipa
+          name: bcd-saoif-${{ steps.bn.outputs.n }}-rename-to-ipa
+          path: build-out/ipa-root/
           retention-days: 3
           if-no-files-found: error
 
