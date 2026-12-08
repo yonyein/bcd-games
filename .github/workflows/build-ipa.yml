@@ -3540,8 +3540,11 @@ jobs:
         run: |
           INC="$GITHUB_WORKSPACE/madeira-d3d12/third_party/metal-shader-converter/include"
           if ! bash -c 'source build/madeira-d3d12/deps.sh'; then
-            echo "::error::the vendored Metal Shader Converter does not match its pinned hashes (build/madeira-d3d12/deps.sh)"
-            exit 1
+            # saoif-fork: Apple's iOS converter library is not in the public
+            # export. SAOIF is Direct3D 11, so build without D3D12 (upstream's
+            # own switch; D3D11 is untouched).
+            echo "::warning::no Metal Shader Converter iOS library: building without D3D12"
+            echo "MADEIRA_ALLOW_NO_D3D12=1" >> "$GITHUB_ENV"
           fi
           echo "MADEIRA_MSC_INCLUDE=$INC" >> "$GITHUB_ENV"
           V=$(grep -E "define IR_VERSION_(MAJOR|MINOR|PATCH)" "$INC/metal_irconverter/ir_version.h" | awk '{print $3}' | paste -sd. -)
