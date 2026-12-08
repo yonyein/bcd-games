@@ -190,6 +190,10 @@ else
         echo "    Fix the error above, or set MADEIRA_ALLOW_NO_D3D12=1 to build without D3D12." >&2
         exit 1
     fi
+    # saoif-fork: the app still links madeira_ir_convert (winemetal's unix
+    # call 127) and the converter canary; the stand-in answers both with a
+    # named failure, so D3D12 fails cleanly and D3D11 is untouched.
+    compile_c "$REPO_ROOT/build/madeira-d3d12/madeira_ir_stub.c" madeira_ir_stub
 fi
 
 echo "=== winemetal unix (Objective-C) ==="
