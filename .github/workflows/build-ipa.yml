@@ -52,6 +52,23 @@ jobs:
             echo "::notice::selected $NEWEST"
           fi
 
+      # saoif-fork: a self-hosted Mac lacks what GitHub's hosted image ships
+      # (FreeType for Wine's native tools, Rust for rppairing, ...).
+      - name: Install the Mac's build tools (saoif-fork)
+        shell: bash
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          for f in freetype pkgconf autoconf automake libtool gettext flex bison ninja meson cmake xz zstd cabextract msitools rustup; do
+            brew list --versions "$f" >/dev/null 2>&1 || brew install "$f" || echo "::warning::brew could not install $f"
+          done
+          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$(brew --prefix rustup)/bin:$HOME/.cargo/bin:$PATH"
+          rustup toolchain list 2>/dev/null | grep -q stable || rustup default stable
+          echo "PKG_CONFIG_PATH=$(brew --prefix)/lib/pkgconfig:$(brew --prefix freetype)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+          rustup --version; cargo --version; pkg-config --modversion freetype2
+
       # madeira-bcd FORK-ONLY: one build-number sequence across GitHub Actions
       # and the owner's Mac (owner's decision 2026-10-13). This build's number is
       # in docs/local-build/BUILD-NUMBER: the Mac's run.sh, or a cloud session
