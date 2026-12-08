@@ -22,7 +22,9 @@ jobs:
   build:
     # madeira-bcd: runs only in the owner's repository; a fork's run is skipped.
     # saoif-fork: run in this fork too.
-    runs-on: macos-26   # saoif-fork: the app needs the iOS 27 SDK (Xcode 27); macos-15 tops out at Xcode 26.3
+    # saoif-fork: the app needs the iOS 27 SDK (Xcode 27). GitHub's hosted macOS
+    # runners stop at Xcode 26.6, so this runs on the owner's Mac mini.
+    runs-on: [self-hosted, macOS, ARM64]
     # contents: write only so the token can see DRAFT releases, which is where
     # the Metal Shader Converter installer is kept (drafts are not public).
     # Nothing in this job creates, edits or pushes anything.
@@ -45,7 +47,8 @@ jobs:
           ls -d /Applications/Xcode*.app 2>/dev/null || echo "(none beyond the default)"
           NEWEST=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$NEWEST" ]; then
-            sudo xcode-select -s "$NEWEST/Contents/Developer"
+            # saoif-fork: no password prompt on a self-hosted Mac; keep the current Xcode if sudo needs one.
+            sudo -n xcode-select -s "$NEWEST/Contents/Developer" || echo "::warning::kept $(xcode-select -p)"
             echo "::notice::selected $NEWEST"
           fi
 
