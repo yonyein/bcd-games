@@ -1303,19 +1303,34 @@ static void ios_guest_rip_profile( int gen )
         if (!(gs && gs[0] == '0') && (gen <= 2 || gen % 3 == 0) && gen <= 15) {
             thread_act_array_t tl; mach_msg_type_number_t tc; unsigned k2;
             if (task_threads( mach_task_self(), &tl, &tc ) == KERN_SUCCESS) {
-                int shown = 0;
+                int shown = 0, raw = 0;
+                unsigned c_threads = tc, c_nopt = 0, c_noteb = 0, c_nocpu = 0, c_noctx = 0, c_badrip = 0, c_ok = 0;
                 for (k2 = 0; k2 < tc; k2++) {
                     pthread_t pt = pthread_from_mach_thread_np( tl[k2] );
-                    uint64_t teb = pt ? ios_ts_teb( pt ) : 0, cpu = 0, ctx = 0, rip = 0, rsp = 0, tid = 0, pid = 0, w;
+                    uint64_t teb = 0, cpu = 0, ctx = 0, rip = 0, rsp = 0, tid = 0, pid = 0, w;
+                    int r_cpu = 0, r_ctx = 0, r_rip = 0;
                     char line[1500]; int n, k, found = 0;
-                    if (!teb || shown >= 48) continue;
+                    if (!pt) { c_nopt++; continue; }
+                    teb = ios_ts_teb( pt );
+                    if (!teb) { c_noteb++; continue; }
                     ios_ts_read( teb + 0x40, &pid, 8 );
                     ios_ts_read( teb + 0x48, &tid, 8 );
-                    if (!ios_ts_read( teb + 0x1788, &cpu, 8 ) || !cpu) continue;
-                    if (!ios_ts_read( cpu + 0x18, &ctx, 8 ) || !ctx) continue;
-                    ios_ts_read( ctx + 0xf8, &rip, 8 );
-                    ios_ts_read( ctx + 0x98, &rsp, 8 );
-                    if (rip < 0x10000 || rip >= 0x8000000000ull) continue;
+                    r_cpu = ios_ts_read( teb + 0x1788, &cpu, 8 );
+                    if (r_cpu && cpu) r_ctx = ios_ts_read( cpu + 0x18, &ctx, 8 );
+                    if (r_ctx && ctx) { r_rip = ios_ts_read( ctx + 0xf8, &rip, 8 ); ios_ts_read( ctx + 0x98, &rsp, 8 ); }
+                    /* raw view of the first threads whatever happened, so a failed read is visible */
+                    if (raw < 24) {
+                        wine_log_write( "[guest-stack] raw gen=%d pid=%04llx tid=%04llx teb=%#llx cpu=%#llx(r%d) ctx=%#llx(r%d) rip=%#llx(r%d) rsp=%#llx",
+                                        gen, (unsigned long long)pid, (unsigned long long)tid, (unsigned long long)teb,
+                                        (unsigned long long)cpu, r_cpu, (unsigned long long)ctx, r_ctx,
+                                        (unsigned long long)rip, r_rip, (unsigned long long)rsp );
+                        raw++;
+                    }
+                    if (!r_cpu || !cpu) { c_nocpu++; continue; }
+                    if (!r_ctx || !ctx) { c_noctx++; continue; }
+                    if (!r_rip || rip < 0x10000 || rip >= 0x8000000000ull) { c_badrip++; continue; }
+                    c_ok++;
+                    if (shown >= 48) continue;
                     n = snprintf( line, sizeof(line), "[guest-stack] saoif gen=%d pid=%04llx tid=%04llx rip=%#llx rsp=%#llx ret:",
                                   gen, (unsigned long long)pid, (unsigned long long)tid, (unsigned long long)rip, (unsigned long long)rsp );
                     if (rsp > 0x10000 && rsp < 0x8000000000ull && !(rsp & 7)) {
@@ -1330,6 +1345,8 @@ static void ios_guest_rip_profile( int gen )
                     wine_log_write( "%s", line );
                     shown++;
                 }
+                wine_log_write( "[guest-stack] census gen=%d threads=%u no-pthread=%u no-teb=%u no-cpu-area=%u no-ctx=%u bad-rip=%u ok=%u",
+                                gen, c_threads, c_nopt, c_noteb, c_nocpu, c_noctx, c_badrip, c_ok );
                 for (k2 = 0; k2 < tc; k2++) mach_port_deallocate( mach_task_self(), tl[k2] );
                 vm_deallocate( mach_task_self(), (vm_address_t)tl, tc * sizeof(*tl) );
             }
