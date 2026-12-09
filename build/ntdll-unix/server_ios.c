@@ -1290,38 +1290,48 @@ static void ios_guest_rip_profile( int gen )
         }
         usleep( 5000 );                       /* 200 x 5ms = ~1s of profiling */
     }
-    /* saoif-fork: [guest-stack] -- for each guest thread, its RIP and RSP from
-     * the FEX frame (x28: rip +0x18, rsp +0x40) and the stack words that look
-     * like code addresses, so a thread parked in a wait can be named offline
-     * against the [Load module] bases (GameAssembly via Il2CppDumper's map).
-     * Read-only diagnostics; off with MADEIRA_GUEST_STACK=0. */
+    /* saoif-fork: [guest-stack] -- for EVERY Wine thread (TEB found), its last
+     * x64 state from the CPU area (TEB+0x1788 -> ChpeV2CpuAreaInfo, +0x18 ->
+     * ContextAmd64: Rsp +0x98, Rip +0xf8; saved whenever the thread left
+     * emulated code, i.e. where a thread parked in a native wait came from),
+     * plus the stack words that look like code addresses, so each thread can be
+     * named offline against the [Load module] bases. The x28 profile above sees
+     * only threads inside FEX code and missed SAOIF's parked threads. Read-only
+     * (mach_vm reads, no suspend); off with MADEIRA_GUEST_STACK=0. */
     {
         const char *gs = getenv( "MADEIRA_GUEST_STACK" );
-        if (!(gs && gs[0] == '0') && gen <= 4) {
-            int t;
-            for (t = 0; t < ntg; t++) {
-                arm_thread_state64_t st; mach_msg_type_number_t cnt = ARM_THREAD_STATE64_COUNT;
-                uint64_t rip = 0, rsp = 0, tid = 0, w;
-                char line[1400]; int n, k, found = 0;
-                if (thread_suspend( tg[t] ) != KERN_SUCCESS) continue;
-                if (thread_get_state( tg[t], ARM_THREAD_STATE64, (thread_state_t)&st, &cnt ) == KERN_SUCCESS) {
-                    ios_ts_read( st.__x[28] + 0x18, &rip, 8 );
-                    ios_ts_read( st.__x[28] + 0x40, &rsp, 8 );
-                }
-                if (tg_teb[t]) ios_ts_read( tg_teb[t] + 0x48, &tid, 8 );
-                n = snprintf( line, sizeof(line), "[guest-stack] saoif gen=%d tid=%04llx rip=%#llx rsp=%#llx ret:",
-                              gen, (unsigned long long)tid, (unsigned long long)rip, (unsigned long long)rsp );
-                if (rsp > 0x10000 && rsp < 0x8000000000ull && !(rsp & 7)) {
-                    for (k = 0; k < 2048 && found < 40 && n < (int)sizeof(line) - 24; k++) {
-                        if (!ios_ts_read( rsp + (uint64_t)k * 8, &w, 8 )) break;
-                        if (w < 0x140000000ull || w >= 0x8000000000ull) continue;
-                        if (w > rsp - 0x100000 && w < rsp + 0x1000000) continue;   /* a stack address, not code */
-                        n += snprintf( line + n, sizeof(line) - n, " +%x=%#llx", k * 8, (unsigned long long)w );
-                        found++;
+        if (!(gs && gs[0] == '0') && (gen <= 2 || gen % 3 == 0) && gen <= 15) {
+            thread_act_array_t tl; mach_msg_type_number_t tc; unsigned k2;
+            if (task_threads( mach_task_self(), &tl, &tc ) == KERN_SUCCESS) {
+                int shown = 0;
+                for (k2 = 0; k2 < tc; k2++) {
+                    pthread_t pt = pthread_from_mach_thread_np( tl[k2] );
+                    uint64_t teb = pt ? ios_ts_teb( pt ) : 0, cpu = 0, ctx = 0, rip = 0, rsp = 0, tid = 0, pid = 0, w;
+                    char line[1500]; int n, k, found = 0;
+                    if (!teb || shown >= 48) continue;
+                    ios_ts_read( teb + 0x40, &pid, 8 );
+                    ios_ts_read( teb + 0x48, &tid, 8 );
+                    if (!ios_ts_read( teb + 0x1788, &cpu, 8 ) || !cpu) continue;
+                    if (!ios_ts_read( cpu + 0x18, &ctx, 8 ) || !ctx) continue;
+                    ios_ts_read( ctx + 0xf8, &rip, 8 );
+                    ios_ts_read( ctx + 0x98, &rsp, 8 );
+                    if (rip < 0x10000 || rip >= 0x8000000000ull) continue;
+                    n = snprintf( line, sizeof(line), "[guest-stack] saoif gen=%d pid=%04llx tid=%04llx rip=%#llx rsp=%#llx ret:",
+                                  gen, (unsigned long long)pid, (unsigned long long)tid, (unsigned long long)rip, (unsigned long long)rsp );
+                    if (rsp > 0x10000 && rsp < 0x8000000000ull && !(rsp & 7)) {
+                        for (k = 0; k < 2048 && found < 40 && n < (int)sizeof(line) - 24; k++) {
+                            if (!ios_ts_read( rsp + (uint64_t)k * 8, &w, 8 )) break;
+                            if (w < 0x140000000ull || w >= 0x8000000000ull) continue;
+                            if (w > rsp - 0x100000 && w < rsp + 0x1000000) continue;   /* a stack address, not code */
+                            n += snprintf( line + n, sizeof(line) - n, " +%x=%#llx", k * 8, (unsigned long long)w );
+                            found++;
+                        }
                     }
+                    wine_log_write( "%s", line );
+                    shown++;
                 }
-                thread_resume( tg[t] );
-                wine_log_write( "%s", line );
+                for (k2 = 0; k2 < tc; k2++) mach_port_deallocate( mach_task_self(), tl[k2] );
+                vm_deallocate( mach_task_self(), (vm_address_t)tl, tc * sizeof(*tl) );
             }
         }
     }
